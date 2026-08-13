@@ -1,5 +1,8 @@
 ScMultiShiny is a R/Shiny browser for single-cell Multiomic scRNA-seq and scATAC-seq data. A shared landing page routes users to view single-cell RNA and ATAC workspaces while keeping their server logic, data formats, and dependencies isolated.
 
+<img width="1536" height="1024" alt="scMultiShiny_abstract" src="https://github.com/user-attachments/assets/bd697f3b-a12e-4bdf-8b91-86d0846f5413" />
+
+
 ## Features
 
 - One landing page for choosing scRNA-seq or scATAC-seq.
