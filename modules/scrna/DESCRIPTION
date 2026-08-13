@@ -1,0 +1,26 @@
+Package: scrnaShinyApp
+Title: General Shiny App for Single-Cell RNA-seq Visualization
+Version: 0.1.0
+Authors@R:
+    person("Zheng", "Zheng", role = c("aut", "cre"))
+Description: A Shiny application for browsing prepared single-cell RNA-seq data from Seurat or SingleCellExperiment objects.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Imports:
+    shiny,
+    ggplot2,
+    Matrix,
+    Seurat,
+    SeuratObject,
+    SingleCellExperiment,
+    SummarizedExperiment,
+    S4Vectors,
+    DT,
+    plotly,
+    grid,
+    gridExtra,
+    viridisLite,
+    scales,
+    ggdendro,
+    cowplot,
+    ggrepel
