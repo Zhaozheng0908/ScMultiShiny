@@ -247,6 +247,11 @@ continuous_palettes <- c(
   )
 )
 continuous_palette_choices <- stats::setNames(names(continuous_palettes), names(continuous_palettes))
+expression_palettes <- list(
+  "High contrast" = c("#D8D8D8", "#FFE66D", "#FFB347", "#F4511E", "#B71C1C"),
+  "Viridis" = viridisLite::viridis(9),
+  "Magma" = viridisLite::magma(9)
+)
 
 css <- "
 body { color: #2f2f2f; font-family: Arial, Helvetica, sans-serif; font-size: 16px; }
@@ -280,6 +285,10 @@ h3 { font-size: 28px; font-weight: 700; margin-top: 22px; }
 .download-details > summary { list-style: none; }
 .download-details > summary::-webkit-details-marker { display: none; }
 .download-panel { margin-top: 10px; }
+.group-order-panel { margin-top: 8px; margin-bottom: 10px; }
+.group-order-helper { margin-bottom: 6px; font-size: 13px; color: #666; }
+.group-order-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+.group-order-buttons .btn { width: 100%; }
 .panel-footnote { margin-top: 18px; padding-top: 8px; font-size: 18px; color: #333; line-height: 1.25; font-style: italic; }
 .plot-title { font-size: 20px; font-weight: 700; margin: 8px 0; }
 .inline-controls { display: flex; gap: 10px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
@@ -315,7 +324,7 @@ color_scheme_controls <- function(prefix) {
       class = "download-panel",
       selectInput(paste0(prefix, "_palette"), NULL, choices = palette_choices, selected = "color1"),
       div(class = "color-scheme-help", "Advanced colors: choose a group, then set its color."),
-      selectInput(paste0(prefix, "_color_group"), "Group:", choices = character(0)),
+      selectizeInput(paste0(prefix, "_color_group"), "Group:", choices = NULL),
       div(
         class = "hex-row",
         tags$input(
@@ -333,7 +342,8 @@ color_scheme_controls <- function(prefix) {
 subset_controls <- function(prefix, selected = default_group) {
   tagList(
     selectInput(paste0("subset_by_", prefix), "Subset by:", choices = cat_cols, selected = selected),
-    uiOutput(paste0("subset_groups_", prefix))
+    uiOutput(paste0("subset_groups_", prefix)),
+    actionButton(paste0("subset_deselect_all_", prefix), "Deselect all cells")
   )
 }
 
@@ -341,6 +351,57 @@ plot_size_controls <- function(prefix, height = 800, width = 1200) {
   fluidRow(
     column(6, numericInput(paste0(prefix, "_plot_height_input"), "plot height\n(pixels):", value = height, min = 250, max = 2400, step = 25)),
     column(6, numericInput(paste0(prefix, "_plot_width_input"), "plot width\n(pixels):", value = width, min = 300, max = 3600, step = 25))
+  )
+}
+
+apply_custom_group_order <- function(default_levels, custom_levels) {
+  default_levels <- unique(as.character(default_levels))
+  default_levels <- default_levels[!is.na(default_levels) & nzchar(default_levels)]
+  custom_levels <- unique(as.character(custom_levels %||% character(0)))
+  custom_levels <- custom_levels[custom_levels %in% default_levels]
+  c(custom_levels, setdiff(default_levels, custom_levels))
+}
+
+move_group_order_item <- function(order_values, selected_value, direction = c("top", "up", "down", "bottom")) {
+  direction <- match.arg(direction)
+  order_values <- unique(as.character(order_values))
+  if (is.null(selected_value) || length(selected_value) != 1 ||
+      !nzchar(selected_value) || !(selected_value %in% order_values)) {
+    return(order_values)
+  }
+
+  idx <- match(selected_value, order_values)
+  if (identical(direction, "top") && idx > 1) {
+    order_values <- c(selected_value, order_values[-idx])
+  } else if (identical(direction, "up") && idx > 1) {
+    order_values[c(idx - 1, idx)] <- order_values[c(idx, idx - 1)]
+  } else if (identical(direction, "down") && idx < length(order_values)) {
+    order_values[c(idx, idx + 1)] <- order_values[c(idx + 1, idx)]
+  } else if (identical(direction, "bottom") && idx < length(order_values)) {
+    order_values <- c(order_values[-idx], selected_value)
+  }
+  order_values
+}
+
+group_order_controls <- function(base_id, values, selected_value = NULL) {
+  values <- unique(as.character(values))
+  values <- values[!is.na(values) & nzchar(values)]
+  if (length(values) == 0) return(NULL)
+  if (is.null(selected_value) || !(selected_value %in% values)) selected_value <- values[1]
+
+  tags$div(
+    class = "group-order-panel",
+    tags$label(class = "control-label", "Group order:"),
+    tags$div(class = "group-order-helper", "Choose a group, then use the buttons to change plot order."),
+    selectInput(paste0(base_id, "_select"), NULL, choices = values, selected = selected_value),
+    div(
+      class = "group-order-buttons",
+      actionButton(paste0(base_id, "_top"), "Top"),
+      actionButton(paste0(base_id, "_up"), "Up"),
+      actionButton(paste0(base_id, "_down"), "Down"),
+      actionButton(paste0(base_id, "_bottom"), "Bottom"),
+      actionButton(paste0(base_id, "_reset"), "Reset")
+    )
   )
 }
 
@@ -406,7 +467,10 @@ Shiny.addCustomMessageHandler('setInputDisplayValue', function(message) {
               checkboxInput("cellfeature_label_clusters", "Show labels on the plot", FALSE),
               sliderInput("cellfeature_font_size", "Font size", min = 10, max = 42, value = 24, step = 1),
               sliderInput("pt_size", "Point size", min = 0.2, max = 6, value = 2, step = 0.1),
-              sliderInput("cellfeature_legend_text_size", "Legend text size", min = 8, max = 34, value = 18, step = 1)
+              sliderInput("cellfeature_legend_text_size", "Legend text size", min = 8, max = 34, value = 18, step = 1),
+              selectInput("cellfeature_expr_palette", "Gene expression color scheme", choices = names(expression_palettes), selected = "High contrast"),
+              radioButtons("cellfeature_expr_transform", "Expression color scaling", choices = c("Enhanced contrast" = "pseudo_log", "Linear" = "linear"), selected = "pseudo_log", inline = TRUE),
+              sliderInput("cellfeature_expr_quantile", "Upper clip percentile (expressing cells)", min = 80, max = 100, value = 95, step = 1)
             )
           ),
           numericInput("cellfeature_plot_height_input", "plot height\n(pixels):", value = 650, min = 250, max = 2400, step = 25),
@@ -526,6 +590,7 @@ Shiny.addCustomMessageHandler('setInputDisplayValue', function(message) {
           selectInput("prop_fill_by", "Cell information to group / colour by:", choices = cat_cols, selected = default_group),
           radioButtons("prop_value_type", "Plot value:", choices = c("Proportion" = "proportion", "CellNumbers" = "count"), selected = "proportion"),
           checkboxInput("prop_flip", "Swap x/y axis", FALSE),
+          tags$details(class = "download-details", tags$summary(class = "subset-toggle", "Group order"), div(class = "download-panel", uiOutput("prop_group_order_ui"))),
           tags$details(class = "download-details", tags$summary(class = "subset-toggle", "Subset cells"), div(class = "download-panel", subset_controls("prop"))),
           plot_size_controls("prop", 800, 1200),
           download_options("prop", "Download Proportion Plot", width = 10, height = 7)
@@ -540,11 +605,12 @@ Shiny.addCustomMessageHandler('setInputDisplayValue', function(message) {
       fluidRow(
         column(
           2, class = "sidebar-compact",
-          selectizeInput("motif_gene_search", "Gene:", choices = all_features, selected = default_feature, options = list(maxOptions = 2000, dropdownParent = "body")),
+          selectizeInput("motif_gene_search", "Gene:", choices = NULL, selected = default_feature, options = list(maxOptions = 2000, dropdownParent = "body")),
           actionButton("add_motif_gene", "Add gene to list", class = "subset-toggle"),
           textAreaInput("motif_list", "List of gene names (max 50; separate by comma, semicolon, or newline):", value = paste(head(all_features, 8), collapse = ", "), rows = 5, placeholder = "Gene1, Gene2, Gene3"),
           selectInput("group_by_motif", "Group by:", choices = cat_cols, selected = default_group),
           selectInput("motif_palette", "Color scheme:", choices = continuous_palette_choices, selected = "coolwarm"),
+          tags$details(class = "download-details", tags$summary(class = "subset-toggle", "Group order"), div(class = "download-panel", uiOutput("motif_group_order_ui"))),
           radioButtons("motif_plot_type", "Plot type:", choices = c("Bubbleplot" = "bubble", "Heatmap" = "heatmap"), selected = "bubble", inline = TRUE),
           sliderInput("motif_point_max", "Bubble size", min = 2, max = 14, value = 8, step = 1),
           checkboxInput("scale_motif_expr", "Scale expression", TRUE),
@@ -595,6 +661,8 @@ server <- function(input, output, session) {
   data_version <- reactiveVal(0)
   upload_status <- reactiveVal(paste0("Using ", initial_dataset$type, ": ", default_dataset_path))
   dataset_type <- reactiveVal(initial_dataset$type)
+  prop_group_order_state <- reactiveVal(character(0))
+  motif_group_order_state <- reactiveVal(character(0))
 
   refresh_ui_choices <- function() {
     reduction_vals <- tryCatch(reduction_choices(sce), error = function(e) character(0))
@@ -773,7 +841,7 @@ server <- function(input, output, session) {
       custom_group_colors[[prefix]] <- list()
       groups <- group_values(input[[color_by_input]] %||% default_group)
       selected_group <- groups[1] %||% ""
-      updateSelectInput(session, group_id, choices = groups, selected = selected_group)
+      updateSelectizeInput(session, group_id, choices = groups, selected = selected_group, server = TRUE)
       sync_color_inputs(groups, selected_group, active_color_palettes[[prefix]] %||% "color1", list())
     }, ignoreInit = FALSE)
 
@@ -810,6 +878,43 @@ server <- function(input, output, session) {
     vals
   }
 
+  finite_range <- function(values, fallback = c(0, 1)) {
+    values <- as.numeric(values)
+    values <- values[is.finite(values)]
+    if (length(values) == 0) return(fallback)
+    range(values)
+  }
+
+  expression_scale_info <- function(values, upper_percentile = 95) {
+    values <- as.numeric(values)
+    finite_values <- values[is.finite(values)]
+    if (length(finite_values) == 0) {
+      return(list(values = rep(NA_real_, length(values)), limits = c(0, 1), available = FALSE))
+    }
+
+    lower <- min(finite_values)
+    nonzero_values <- finite_values[finite_values > 0]
+    scale_values <- if (length(nonzero_values) > 0) nonzero_values else finite_values
+    probability <- min(max(as.numeric(upper_percentile %||% 95) / 100, 0.8), 1)
+    upper <- as.numeric(stats::quantile(scale_values, probability, na.rm = TRUE, names = FALSE, type = 8))
+    if (!is.finite(upper)) upper <- max(finite_values)
+    if (upper <= lower) upper <- lower + max(abs(lower) * 0.01, 1)
+
+    list(
+      values = pmin(pmax(values, lower), upper),
+      limits = c(lower, upper),
+      available = TRUE
+    )
+  }
+
+  expression_palette_values <- function(palette_name) {
+    expression_palettes[[palette_name %||% "High contrast"]] %||% expression_palettes[["High contrast"]]
+  }
+
+  expression_color_transform <- function(transform_name) {
+    if (identical(transform_name, "linear")) scales::identity_trans() else scales::pseudo_log_trans(sigma = 0.25)
+  }
+
   observeEvent(input$group_by_volcano, {
     vals <- group_values(input$group_by_volcano)
     updateSelectizeInput(session, "volcano_group_1", choices = vals, selected = vals[1] %||% character(0), server = TRUE)
@@ -821,18 +926,54 @@ server <- function(input, output, session) {
     if (identical(input$violin_y_type, "cellinfo")) {
       selectInput("violin_y_cellinfo", "Cell Info / Gene name (Y-axis):", choices = num_cols, selected = num_cols[1] %||% meta_cols[1])
     } else {
-      selectizeInput("feature_name_violin", "Gene:", choices = all_features, selected = default_feature, options = list(maxOptions = 2000))
+      selectizeInput("feature_name_violin", "Gene:", choices = NULL, selected = default_feature, options = list(maxOptions = 2000))
     }
   })
 
+  observeEvent(list(input$violin_y_type, data_version()), {
+    if (identical(input$violin_y_type, "feature")) {
+      session$onFlushed(function() {
+        updateSelectizeInput(session, "feature_name_violin", choices = all_features, selected = default_feature, server = TRUE)
+      }, once = TRUE)
+    }
+  }, ignoreInit = FALSE)
+
+  subset_selections <- reactiveValues()
+
   make_subset_ui <- function(prefix) {
+    keep_input_id <- paste0("subset_keep_", prefix)
+
     output[[paste0("subset_groups_", prefix)]] <- renderUI({
       col <- input[[paste0("subset_by_", prefix)]]
       vals <- group_values(col)
-      current <- input[[paste0("subset_keep_", prefix)]]
+      current <- isolate(subset_selections[[prefix]])
+      if (is.null(current)) current <- isolate(input[[keep_input_id]])
       selected <- if (is.null(current)) vals else intersect(as.character(current), vals)
-      checkboxGroupInput(paste0("subset_keep_", prefix), "Groups:", choices = vals, selected = selected)
+      checkboxGroupInput(keep_input_id, "Groups:", choices = vals, selected = selected)
     })
+
+    observeEvent(input[[keep_input_id]], {
+      subset_selections[[prefix]] <- as.character(input[[keep_input_id]] %||% character(0))
+    }, ignoreNULL = FALSE, ignoreInit = TRUE)
+
+    observeEvent(input[[paste0("subset_by_", prefix)]], {
+      current <- subset_selections[[prefix]]
+      if (!is.null(current)) {
+        subset_selections[[prefix]] <- intersect(
+          as.character(current),
+          group_values(input[[paste0("subset_by_", prefix)]])
+        )
+      }
+    })
+
+    observeEvent(input[[paste0("subset_deselect_all_", prefix)]], {
+      subset_selections[[prefix]] <- character(0)
+      updateCheckboxGroupInput(
+        session,
+        keep_input_id,
+        selected = character(0)
+      )
+    }, ignoreInit = TRUE)
   }
   lapply(c("cellfeature", "cellinfo", "coexpr", "violin", "prop", "motif", "volcano"), make_subset_ui)
 
@@ -840,7 +981,8 @@ server <- function(input, output, session) {
     data_version()
     meta <- metadata_frame(sce)
     col <- input[[paste0("subset_by_", prefix)]]
-    keep <- input[[paste0("subset_keep_", prefix)]]
+    keep <- subset_selections[[prefix]]
+    if (is.null(keep)) keep <- input[[paste0("subset_keep_", prefix)]]
     if (is.null(col) || base::match(col, names(meta), nomatch = 0L) == 0L || is.null(keep)) return(meta$cell)
     if (length(keep) == 0) return(character(0))
     cells <- meta$cell[base::match(as.character(meta[[col]]), as.character(keep), nomatch = 0L) > 0L]
@@ -863,6 +1005,52 @@ server <- function(input, output, session) {
     if (length(idx) == 0) return(sce[, integer(0), drop = FALSE])
     sce[, idx, drop = FALSE]
   }
+
+  setup_group_order <- function(output_id, base_id, column_input_id, subset_prefix, order_state) {
+    available_groups <- reactive({
+      column_name <- input[[column_input_id]]
+      req(column_name)
+      meta <- metadata_frame(sce)
+      meta <- keep_rows_by_cell(meta, filtered_cells(subset_prefix))
+      values <- as.character(meta[[column_name]])
+      sort(unique(values[!is.na(values) & nzchar(values)]))
+    })
+
+    output[[output_id]] <- renderUI({
+      groups <- apply_custom_group_order(available_groups(), order_state())
+      group_order_controls(base_id, groups, input[[paste0(base_id, "_select")]])
+    })
+
+    observe({
+      groups <- available_groups()
+      order_state(apply_custom_group_order(groups, order_state()))
+    })
+
+    observeEvent(input[[paste0(base_id, "_top")]], {
+      order_state(move_group_order_item(order_state(), input[[paste0(base_id, "_select")]], "top"))
+    }, ignoreInit = TRUE)
+    observeEvent(input[[paste0(base_id, "_up")]], {
+      order_state(move_group_order_item(order_state(), input[[paste0(base_id, "_select")]], "up"))
+    }, ignoreInit = TRUE)
+    observeEvent(input[[paste0(base_id, "_down")]], {
+      order_state(move_group_order_item(order_state(), input[[paste0(base_id, "_select")]], "down"))
+    }, ignoreInit = TRUE)
+    observeEvent(input[[paste0(base_id, "_bottom")]], {
+      order_state(move_group_order_item(order_state(), input[[paste0(base_id, "_select")]], "bottom"))
+    }, ignoreInit = TRUE)
+    observeEvent(input[[paste0(base_id, "_reset")]], {
+      order_state(available_groups())
+    }, ignoreInit = TRUE)
+
+    available_groups
+  }
+
+  prop_group_levels <- setup_group_order(
+    "prop_group_order_ui", "prop_group_order", "prop_x_by", "prop", prop_group_order_state
+  )
+  motif_group_levels <- setup_group_order(
+    "motif_group_order_ui", "motif_group_order", "group_by_motif", "motif", motif_group_order_state
+  )
 
   plot_data <- function(prefix = NULL) {
     data_version()
@@ -942,8 +1130,7 @@ server <- function(input, output, session) {
     if (base::match(color_by, names(df), nomatch = 0L) == 0L) color_by <- default_group
     values <- df[[color_by]]
     if (!is_categorical_cellinfo(values, color_by)) {
-      rng <- range(values, na.rm = TRUE)
-      if (!all(is.finite(rng))) rng <- c(0, 1)
+      rng <- finite_range(values)
       legend_df <- data.frame(x = seq(rng[1], rng[2], length.out = 20), y = 1, value = seq(rng[1], rng[2], length.out = 20))
       return(
         ggplot(legend_df, aes(x, y, fill = value)) +
@@ -988,12 +1175,28 @@ server <- function(input, output, session) {
     limits <- limits %||% umap_limits(df)
     if (nrow(df) == 0) return(empty_umap_plot(limits))
     feature <- feature %||% default_feature
-    df$expression_value <- expr_values(sce, feature, default_assay_name)[base::match(df$cell, colnames(sce))]
+    expression_values <- expr_values(sce, feature, default_assay_name)[base::match(df$cell, colnames(sce))]
+    scale_info <- expression_scale_info(expression_values, input$cellfeature_expr_quantile %||% 95)
+    if (!scale_info$available) {
+      return(
+        ggplot(df, aes(dim1, dim2)) +
+          geom_point(color = "#d9d9d9", size = point_size, alpha = 0.7, stroke = 0) +
+          annotate("text", x = mean(limits$x), y = mean(limits$y), label = paste0(feature, " has no finite expression values"), size = 6, fontface = "bold") +
+          labs(x = paste0(toupper(input$reduction %||% default_reduction_name), "1"), y = paste0(toupper(input$reduction %||% default_reduction_name), "2")) +
+          coord_equal(xlim = limits$x, ylim = limits$y, expand = TRUE) +
+          umap_theme() +
+          theme(legend.position = "none")
+      )
+    }
+    df$expression_value <- scale_info$values
     p <- ggplot(df, aes(dim1, dim2, color = expression_value)) +
       geom_point(size = point_size, alpha = 0.85, stroke = 0) +
       scale_color_gradientn(
-        colors = palette_values(palette_name),
+        colors = expression_palette_values(input$cellfeature_expr_palette),
         name = feature,
+        limits = scale_info$limits,
+        trans = expression_color_transform(input$cellfeature_expr_transform),
+        oob = scales::squish,
         na.value = "#d9d9d9",
         guide = guide_colorbar(direction = "horizontal", title.position = "top", barwidth = unit(8, "cm"), barheight = unit(0.45, "cm"))
       ) +
@@ -1007,14 +1210,17 @@ server <- function(input, output, session) {
   expression_legend_plot <- function(df, feature, palette_name = "Original") {
     feature <- feature %||% default_feature
     values <- expr_values(sce, feature, default_assay_name)[base::match(df$cell, colnames(sce))]
-    rng <- range(values, na.rm = TRUE)
-    if (!all(is.finite(rng))) rng <- c(0, 1)
+    scale_info <- expression_scale_info(values, input$cellfeature_expr_quantile %||% 95)
+    rng <- scale_info$limits
     legend_df <- data.frame(x = seq(rng[1], rng[2], length.out = 100), y = 1, value = seq(rng[1], rng[2], length.out = 100))
     ggplot(legend_df, aes(x, y, fill = value)) +
       geom_tile(alpha = 0) +
       scale_fill_gradientn(
-        colors = palette_values(palette_name),
+        colors = expression_palette_values(input$cellfeature_expr_palette),
         name = feature,
+        limits = rng,
+        trans = expression_color_transform(input$cellfeature_expr_transform),
+        oob = scales::squish,
         guide = guide_colorbar(direction = "horizontal", title.position = "top", barwidth = unit(7.5, "cm"), barheight = unit(0.5, "cm"))
       ) +
       theme_void(base_size = 16) +
@@ -1152,7 +1358,9 @@ server <- function(input, output, session) {
 
   rescale01 <- function(x) {
     x <- pmax(as.numeric(x), 0)
-    hi <- stats::quantile(x, 0.99, na.rm = TRUE, names = FALSE)
+    finite_x <- x[is.finite(x)]
+    if (length(finite_x) == 0) return(rep(0, length(x)))
+    hi <- stats::quantile(finite_x, 0.99, na.rm = TRUE, names = FALSE)
     if (!is.finite(hi) || hi <= 0) return(rep(0, length(x)))
     pmin(x / hi, 1)
   }
@@ -1177,6 +1385,9 @@ server <- function(input, output, session) {
   })
   output$coexpression_plot <- renderPlot(coexpr_plot_obj(), height = function() input$coexpr_plot_height_input %||% 600, width = function() input$coexpr_plot_width_input %||% 800)
   output$coexpression_legend <- renderPlot({
+    coexpr <- coexpr_frame()
+    feature_x_max <- finite_range(coexpr$feature_x, fallback = c(0, 0))[2]
+    feature_y_max <- finite_range(coexpr$feature_y, fallback = c(0, 0))[2]
     grid <- expand.grid(x = seq(0, 1, length.out = 60), y = seq(0, 1, length.out = 60))
     grid$color <- blend_coexpr_colors(grid$x, grid$y)
     ggplot(grid, aes(x, y, fill = color)) +
@@ -1184,12 +1395,12 @@ server <- function(input, output, session) {
       scale_fill_identity() +
       scale_x_continuous(
         breaks = c(0, 1),
-        labels = c("low (0)", paste0("high (", signif(max(coexpr_frame()$feature_x, na.rm = TRUE), 3), ")")),
+        labels = c("low (0)", paste0("high (", signif(feature_x_max, 3), ")")),
         expand = c(0, 0)
       ) +
       scale_y_continuous(
         breaks = c(0, 1),
-        labels = c("low (0)", paste0("high (", signif(max(coexpr_frame()$feature_y, na.rm = TRUE), 3), ")")),
+        labels = c("low (0)", paste0("high (", signif(feature_y_max, 3), ")")),
         expand = c(0, 0)
       ) +
       labs(x = input$feature_x %||% default_feature, y = input$feature_y %||% default_feature) +
@@ -1253,8 +1464,11 @@ server <- function(input, output, session) {
     data_version()
     meta <- metadata_frame(sce)
     meta <- keep_rows_by_cell(meta, filtered_cells("prop"))
-    tab <- as.data.frame(table(x = meta[[input$prop_x_by]], fill = meta[[input$prop_fill_by]]), stringsAsFactors = FALSE)
+    x_values <- as.character(meta[[input$prop_x_by]])
+    x_levels <- apply_custom_group_order(prop_group_levels(), prop_group_order_state())
+    tab <- as.data.frame(table(x = factor(x_values, levels = x_levels), fill = meta[[input$prop_fill_by]]), stringsAsFactors = FALSE)
     tab <- tab[tab$Freq > 0, , drop = FALSE]
+    tab$x <- factor(as.character(tab$x), levels = x_levels)
     tab$value <- if (identical(input$prop_value_type, "count")) tab$Freq else ave(tab$Freq, tab$x, FUN = function(z) z / sum(z))
     p <- ggplot(tab, aes(x, value, fill = fill)) + geom_col(width = 0.78) + scale_fill_manual(values = metadata_palette(length(unique(tab$fill)))) + labs(x = input$prop_x_by, y = if (identical(input$prop_value_type, "count")) "CellNumbers" else "Proportion", fill = input$prop_fill_by) + theme_classic(base_size = 16) + theme(axis.title = element_text(face = "bold", size = 20), axis.text = element_text(size = 15), axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "bottom", legend.title = element_text(face = "bold", size = 17), legend.text = element_text(size = 16))
     if (identical(input$prop_value_type, "proportion")) p <- p + scale_y_continuous(labels = scales::percent_format())
@@ -1286,7 +1500,10 @@ server <- function(input, output, session) {
     req(input$motif_list)
     features <- parse_feature_list(input$motif_list)
     req(length(features) > 0)
-    group_summary_expression(subset_sce_by_cells("motif"), features, input$group_by_motif, default_assay_name)
+    df <- group_summary_expression(subset_sce_by_cells("motif"), features, input$group_by_motif, default_assay_name)
+    group_levels <- apply_custom_group_order(motif_group_levels(), motif_group_order_state())
+    df$group <- factor(as.character(df$group), levels = group_levels)
+    df
   })
 
   scale_values <- function(x) {
@@ -1297,7 +1514,8 @@ server <- function(input, output, session) {
   apply_cluster_order <- function(df, cluster_x = FALSE, cluster_y = FALSE, swap_axes = FALSE) {
     if ((!isTRUE(cluster_x) && !isTRUE(cluster_y)) || nrow(df) == 0) {
       df$feature <- factor(df$feature, levels = unique(df$feature))
-      df$group <- factor(df$group, levels = unique(df$group))
+      group_levels <- if (is.factor(df$group)) levels(df$group) else unique(df$group)
+      df$group <- factor(df$group, levels = group_levels)
       return(df)
     }
     mat <- stats::xtabs(plot_expr ~ feature + group, data = df)
