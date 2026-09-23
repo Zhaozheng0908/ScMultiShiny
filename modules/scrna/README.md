@@ -34,7 +34,20 @@ The `.gitignore` file already excludes these files.
 
 ## Prepare Data from a Seurat Object
 
-Run this locally:
+To generate a complete, directly runnable Shiny app from a Seurat object:
+
+```bash
+Rscript scripts/prepare_shiny_data.R \
+  --seurat path/to/seurat_object.rds \
+  --app-dir path/to/generated_scRNA_shiny \
+  --assay RNA \
+  --layer data
+```
+
+The generated directory contains `app.R`, `R/helpers.R`, and
+`data/sce.rds`. Run it with `shiny::runApp("path/to/generated_scRNA_shiny")`.
+
+To prepare only the data file for an existing copy of the app:
 
 ```bash
 Rscript scripts/prepare_shiny_data.R \
