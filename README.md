@@ -26,12 +26,10 @@ ArchR can take longer to install than the other dependencies. See the [ArchR ins
 Clone the repository and install the dependencies:
 
 ```bash
-git clone https://github.com/YOUR-GITHUB-USERNAME/ScMultiShiny.git
+git clone https://github.com/Zhaozheng0908/ScMultiShiny.git
 cd ScMultiShiny
 Rscript scripts/install_dependencies.R
 ```
-
-Replace `YOUR-GITHUB-USERNAME` after creating the GitHub repository.
 
 ## Run locally
 
